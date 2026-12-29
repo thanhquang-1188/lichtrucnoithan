@@ -151,6 +151,28 @@
       to { opacity: 1; transform: translateY(0); }
     }
     .toast-item { animation: slideIn 0.2s ease-out; }
+
+    /* Truc cap cuu highlight */
+    .truc-cc-line {
+      font-size: 17px;
+      font-weight: 700;
+      color: #0f172a;
+      line-height: 1.4;
+    }
+    .truc-cc-name {
+      font-size: 20px;
+      font-weight: 800;
+      color: #b91c1c;
+      letter-spacing: 0.01em;
+    }
+    @media (max-width: 900px) {
+      .truc-cc-line { font-size: 15px; }
+      .truc-cc-name { font-size: 18px; }
+    }
+
+    /* Chong tran ngay trong popup */
+    #modalBox { overflow-x: hidden; }
+    #modalBox input[type="date"], #modalBox .vn-date-wrap { max-width: 100%; min-width: 0; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -691,6 +713,109 @@
       const d = new Date();
       return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }
+    function vnToYMD(vnStr) {
+      const m = String(vnStr || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (!m) return '';
+      const d = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10);
+      const y = parseInt(m[3], 10);
+      if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2100) return '';
+      const dt = new Date(y, mo - 1, d);
+      if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return '';
+      return `${y}-${pad2(mo)}-${pad2(d)}`;
+    }
+
+    const VN_DATE_CALLBACKS = {
+      autoStartDate: () => updateAutoRangePreview(),
+      hcAssignDate: () => {},
+      swDate1: val => {
+        const prefer = isAdminUser() ? '' : (currentUser ? currentUser.ten : '');
+        populateSwapShiftSelect('swShift1', val, '', prefer);
+        updateSwapModalPreview();
+      },
+      swDate2: val => {
+        populateSwapShiftSelect('swShift2', val);
+        updateSwapModalPreview();
+      },
+      dpDate: () => {},
+      archiveSelectedDate: val => changeArchiveDate(val)
+    };
+
+    function renderVNDateField(id, ymdValue, inputClass = 'px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm', placeholder = 'dd/mm/yyyy') {
+      const displayVal = ymdValue ? toVN(ymdValue) : '';
+      return `
+        <div class="vn-date-wrap relative flex items-center w-full min-w-0 max-w-full overflow-hidden">
+          <input id="${id}_vn" type="text" inputmode="numeric" maxlength="10"
+            value="${escapeHtml(displayVal)}"
+            placeholder="${placeholder}"
+            oninput="handleVNDateTyping('${id}', this)"
+            onblur="finalizeVNDateInput('${id}', this)"
+            class="${inputClass} w-full min-w-0 max-w-full pr-9" />
+          <span class="pointer-events-none absolute right-2.5 text-sm opacity-70 select-none">📅</span>
+          <input id="${id}" type="date" value="${escapeHtml(ymdValue || '')}"
+            onchange="syncVNDateFromNative('${id}', this.value)"
+            onclick="if(this.showPicker){try{this.showPicker();}catch(e){}}"
+            tabindex="-1" aria-label="Chọn ngày"
+            class="absolute right-0 top-0 w-9 h-full opacity-0 cursor-pointer z-10 overflow-hidden" />
+        </div>
+      `;
+    }
+
+    function syncVNDateFromNative(id, ymdVal) {
+      const txtEl = document.getElementById(`${id}_vn`);
+      if (txtEl) txtEl.value = ymdVal ? toVN(ymdVal) : '';
+      if (typeof VN_DATE_CALLBACKS[id] === 'function') {
+        VN_DATE_CALLBACKS[id](ymdVal);
+      }
+    }
+
+    function handleVNDateTyping(id, txtEl) {
+      const digits = txtEl.value.replace(/\D/g, '').slice(0, 8);
+      let formatted = digits;
+      if (digits.length > 4) {
+        formatted = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+      } else if (digits.length > 2) {
+        formatted = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+      }
+      txtEl.value = formatted;
+      if (formatted.length === 10) {
+        const ymd = vnToYMD(formatted);
+        if (ymd) {
+          const hidden = document.getElementById(id);
+          if (hidden && hidden.value !== ymd) {
+            hidden.value = ymd;
+            if (typeof VN_DATE_CALLBACKS[id] === 'function') VN_DATE_CALLBACKS[id](ymd);
+          }
+        }
+      }
+    }
+
+    function finalizeVNDateInput(id, txtEl) {
+      const hidden = document.getElementById(id);
+      if (!hidden) return;
+      const raw = (txtEl.value || '').trim();
+      if (!raw) {
+        if (id === 'dpDate') {
+          hidden.value = '';
+          if (typeof VN_DATE_CALLBACKS[id] === 'function') VN_DATE_CALLBACKS[id]('');
+        } else if (hidden.value) {
+          txtEl.value = toVN(hidden.value);
+        }
+        return;
+      }
+      const ymd = vnToYMD(raw);
+      if (!ymd) {
+        showToast('Ngày không hợp lệ! Vui lòng nhập đúng định dạng dd/mm/yyyy.', 'error');
+        txtEl.value = hidden.value ? toVN(hidden.value) : '';
+        return;
+      }
+      const changed = hidden.value !== ymd;
+      hidden.value = ymd;
+      txtEl.value = toVN(ymd);
+      if (changed && typeof VN_DATE_CALLBACKS[id] === 'function') {
+        VN_DATE_CALLBACKS[id](ymd);
+      }
+    }
     function hoursToStr(h) {
       const sign = h < 0 ? '-' : '';
       const totalMin = Math.round(Math.abs(h) * 60);
@@ -713,41 +838,41 @@
 
     function computeNewDebtState(currentRec, deltaHours, deltaDays, customRate = null) {
       const rate = Number(customRate || (db && db.config && db.config.dinhMucGioNgay)) || 24;
+      const rateMin = Math.round(rate * 60);
       const curLoai = currentRec ? currentRec.loaiNo : 'CaNhan';
       const curDays = currentRec ? (Number(currentRec.noNguyenNgay) || 0) : 0;
       const curHours = currentRec ? strToHours(currentRec.noGio) : 0;
 
-      const curMagnitude = curDays * rate + curHours;
-      const curSigned = curLoai === 'KhoaNo' ? -curMagnitude : curMagnitude;
-      const deltaTotal = (Number(deltaDays) || 0) * rate + (Number(deltaHours) || 0);
-      const newSigned = Math.round((curSigned + deltaTotal) * 100) / 100;
+      const curMagnitudeMin = Math.round((curDays * rate + curHours) * 60);
+      const curSignedMin = curLoai === 'KhoaNo' ? -curMagnitudeMin : curMagnitudeMin;
+      const deltaMin = Math.round(((Number(deltaDays) || 0) * rate + (Number(deltaHours) || 0)) * 60);
+      const newSignedMin = curSignedMin + deltaMin;
 
       let nextLoai = curLoai;
       let nextDays = 0;
-      let nextHours = 0;
+      let remMin = 0;
 
-      if (newSigned > 0) {
+      if (newSignedMin > 0) {
         nextLoai = 'CaNhan';
-        nextDays = Math.floor(newSigned / rate);
-        nextHours = Math.round((newSigned - nextDays * rate) * 100) / 100;
-        if (nextHours >= rate) { nextDays += 1; nextHours = 0; }
-      } else if (newSigned < 0) {
+        nextDays = Math.floor(newSignedMin / rateMin);
+        remMin = newSignedMin % rateMin;
+      } else if (newSignedMin < 0) {
         nextLoai = 'KhoaNo';
-        const absVal = Math.abs(newSigned);
-        nextDays = Math.floor(absVal / rate);
-        nextHours = Math.round((absVal - nextDays * rate) * 100) / 100;
-        if (nextHours >= rate) { nextDays += 1; nextHours = 0; }
+        const absMin = Math.abs(newSignedMin);
+        nextDays = Math.floor(absMin / rateMin);
+        remMin = absMin % rateMin;
       } else {
-        nextLoai = (curLoai === 'CaNhan' && deltaTotal < 0) ? 'KhoaNo' : curLoai;
+        nextLoai = (curLoai === 'CaNhan' && deltaMin < 0) ? 'KhoaNo' : curLoai;
         nextDays = 0;
-        nextHours = 0;
+        remMin = 0;
       }
 
+      const nextHours = remMin / 60;
       const noGioStr = hoursToStr(nextHours);
       const movedToKhoaNo = curLoai === 'CaNhan' && nextLoai === 'KhoaNo';
       const movedToCaNhan = curLoai === 'KhoaNo' && nextLoai === 'CaNhan';
       const afterText = nextLoai === 'KhoaNo'
-        ? `Khoa nợ ${nextDays}ng${nextHours > 0 ? ' ' + noGioStr : ''}`
+        ? `Khoa nợ ${nextDays}ng${remMin > 0 ? ' ' + noGioStr : ''}`
         : `Nợ ${nextDays}N ${noGioStr}`;
 
       return {
@@ -1323,32 +1448,65 @@
       const targetHC = Number(db.config.dinhMucTuanHC) || 40;
       const targetXC = Number(db.config.dinhMucTuanXC) || 41;
 
-      const pills = activeNames.map(name => {
+      const fullXC = [];
+      const fullHC = [];
+      const otherFull = [];
+      const notFull = [];
+
+      activeNames.forEach(name => {
         const h = hoursMap[name] || 0;
         const { label, target } = getWeeklyTargetForUser(name, weekAll);
-        const ok = h === target;
-        const isUnder = h < target;
-        const cls = ok
-          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-          : (isUnder ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-red-50 text-red-800 border-red-300');
-        const diff = h - target;
-        const diffText = ok ? 'Đủ' : (diff > 0 ? `+${diff}h` : `${diff}h`);
-        return `
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${cls}">
-            <span>${escapeHtml(name)}</span>
-            <span class="opacity-70">(${label})</span>:
-            <strong>${h}h</strong>
-            <span class="opacity-80">/${target}h · ${diffText}</span>
-          </span>
-        `;
-      }).join('');
+        if (h === target) {
+          if (label === 'XC') fullXC.push(name);
+          else if (label === 'HC') fullHC.push(name);
+          else otherFull.push({ name, h, target });
+        } else {
+          notFull.push({ name, h, target, diff: h - target });
+        }
+      });
+
+      const lines = [];
+      if (fullXC.length) {
+        lines.push(`
+          <div class="week-summary-line week-summary-ok text-[12px] sm:text-[13px] font-semibold text-emerald-800 leading-relaxed">
+            - ${escapeHtml(fullXC.join(', '))}: <strong>${targetXC}h/${targetXC}h - đủ;</strong>
+          </div>
+        `);
+      }
+      if (fullHC.length) {
+        lines.push(`
+          <div class="week-summary-line week-summary-ok text-[12px] sm:text-[13px] font-semibold text-emerald-800 leading-relaxed">
+            - ${escapeHtml(fullHC.join(', '))}: <strong>${targetHC}h/${targetHC}h - đủ;</strong>
+          </div>
+        `);
+      }
+      otherFull.forEach(x => {
+        lines.push(`
+          <div class="week-summary-line week-summary-ok text-[12px] sm:text-[13px] font-semibold text-emerald-800 leading-relaxed">
+            - ${escapeHtml(x.name)}: <strong>${x.h}h/${x.target}h - đủ;</strong>
+          </div>
+        `);
+      });
+      if (notFull.length) {
+        const detail = notFull.map(x => {
+          const status = x.diff < 0
+            ? `chưa đủ (${x.diff}h)`
+            : `vượt (+${x.diff}h)`;
+          return `${escapeHtml(x.name)}: ${x.h}h/${x.target}h - ${status}`;
+        }).join('; ');
+        lines.push(`
+          <div class="week-summary-line week-summary-warn text-[12px] sm:text-[13px] font-semibold text-amber-800 leading-relaxed">
+            - ${detail}
+          </div>
+        `);
+      }
 
       return `
-        <div class="mt-2 pt-2 border-t border-slate-300">
-          <div class="text-[11px] font-bold text-slate-700 mb-1.5">
-            Đối chiếu tổng giờ trực tuần (HC chuẩn: ${targetHC}h · XC chuẩn: ${targetXC}h):
+        <div class="week-summary-wrap mt-2 pt-2 border-t border-slate-300">
+          <div class="week-summary-title text-[11px] font-bold text-slate-700 mb-1">
+            Đối chiếu thời gian trực tuần (HC chuẩn: ${targetHC}h · XC chuẩn: ${targetXC}h):
           </div>
-          <div class="flex flex-wrap gap-1.5">${pills || '<span class="text-xs text-slate-400">Chưa có dữ liệu tuần này</span>'}</div>
+          <div class="space-y-0.5">${lines.join('') || '<div class="text-xs text-slate-400">Chưa có dữ liệu tuần này</div>'}</div>
         </div>
       `;
     }
@@ -1854,8 +2012,8 @@
 
       const rangeText = `${weekDates[0].vn} - ${weekDates[5].vn}`;
       const trucCCHtml = admin
-        ? `<span role="button" tabindex="0" onclick="openEditTrucCCModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openEditTrucCCModal();}" class="cursor-pointer hover:underline decoration-red-400 underline-offset-2" title="Bấm để đổi người trực cấp cứu tuần"><strong class="text-red-700">${escapeHtml(trucCCPerson)}</strong><span class="no-print text-xs ml-1 opacity-70">✏️</span></span>`
-        : `<strong class="text-red-700">${escapeHtml(trucCCPerson)}</strong>`;
+        ? `<span role="button" tabindex="0" onclick="openEditTrucCCModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openEditTrucCCModal();}" class="cursor-pointer hover:underline decoration-red-400 underline-offset-2" title="Bấm để đổi người trực cấp cứu tuần"><strong class="truc-cc-name">${escapeHtml(trucCCPerson)}</strong><span class="no-print text-sm ml-1 opacity-70">✏️</span></span>`
+        : `<strong class="truc-cc-name">${escapeHtml(trucCCPerson)}</strong>`;
 
       const cellsHtml = weekDates.map(wd => {
         const allDayShifts = sortShiftsForDay(weekAll.filter(x => x.ngay === wd.ymd));
@@ -1907,7 +2065,7 @@
         </div>
         <div class="paper-footer">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>🚑 Trực cấp cứu tuần: ${trucCCHtml}</div>
+            <div class="truc-cc-line">🚑 Trực cấp cứu tuần: ${trucCCHtml}</div>
             <div class="text-xs text-slate-600">Định mức tuần: HC <strong>${db.config.dinhMucTuanHC || 40}h</strong> · XC <strong>${db.config.dinhMucTuanXC || 41}h</strong></div>
           </div>
           ${renderWeekHoursSummaryHtml(weekAll)}
@@ -1951,7 +2109,7 @@
       mobileEl.innerHTML = `
         <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm">
           <div class="font-extrabold text-slate-900 text-sm text-center">LỊCH CÔNG TÁC TUẦN (${rangeText})</div>
-          <div class="text-center text-xs mt-1">🚑 Trực cấp cứu: ${trucCCHtml}</div>
+          <div class="text-center mt-1.5 truc-cc-line">🚑 Trực cấp cứu: ${trucCCHtml}</div>
           ${renderWeekHoursSummaryHtml(weekAll)}
         </div>
         ${cardsHtml}
@@ -2005,8 +2163,8 @@
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
             ${weekAll.length > 0
-              ? `Áp dụng cho toàn bộ <strong>${weekAll.length}</strong> ca trực trong tuần (${rangeText}) và tự cập nhật sang Báo cáo Dashboard.`
-              : `Tuần này chưa có ca trực; hệ thống sẽ cập nhật mốc <strong>Người trực cấp cứu tuần tiếp theo</strong>.`}
+              ? `Áp dụng cho toàn bộ <strong>${weekAll.length}</strong> ca trực trong tuần (${rangeText}), đồng thời <strong>tự động xoay vòng lại các tuần tiếp theo</strong> theo thứ tự trong Cài đặt hệ thống (nếu nhân viên nằm trong vòng xoay CC) và cập nhật sang Báo cáo Dashboard.`
+              : `Tuần này chưa có ca trực; hệ thống sẽ cập nhật mốc <strong>Người trực cấp cứu tuần tiếp theo</strong> và tự động xoay vòng lại các tuần đã xếp phía sau (nếu có).`}
           </div>
           <div class="flex justify-end gap-2 pt-2">
             <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Hủy</button>
@@ -2043,26 +2201,66 @@
       const oldPerson = (weekEntries.find(x => x.trucCC) || {}).trucCC || db.config.nguoiTrucTiepTheo || 'Chưa phân';
       const rangeText = `${toVN(weekDates[0])} - ${toVN(weekDates[5])}`;
 
-      if (newPerson === oldPerson) {
-        closeModal();
-        showToast('Người trực cấp cứu không thay đổi.', 'info');
-        return;
-      }
+      const vong = (db.config && Array.isArray(db.config.vongXoayCapCuu))
+        ? db.config.vongXoayCapCuu.filter(Boolean)
+        : [];
+      const startIdx = vong.indexOf(newPerson);
 
       if (weekEntries.length > 0) {
         weekEntries.forEach(item => {
           item.trucCC = newPerson;
         });
-      } else {
+      }
+
+      let updatedFutureWeeks = 0;
+      let lastFutureMon = currentWeekStart;
+      const curMonMs = parseYMD(currentWeekStart).getTime();
+
+      if (startIdx >= 0 && vong.length > 0) {
+        const futureByMon = new Map();
+        (db.lich || []).forEach(item => {
+          if (!item || !item.ngay) return;
+          const monYMD = getMondayYMD(item.ngay);
+          if (monYMD > currentWeekStart) {
+            if (!futureByMon.has(monYMD)) futureByMon.set(monYMD, []);
+            futureByMon.get(monYMD).push(item);
+          }
+        });
+        const sortedFutureMons = Array.from(futureByMon.keys()).sort();
+        sortedFutureMons.forEach(monYMD => {
+          const diffWeeks = Math.round((parseYMD(monYMD).getTime() - curMonMs) / (7 * 86400000));
+          const rotatedPerson = vong[(startIdx + diffWeeks) % vong.length];
+          futureByMon.get(monYMD).forEach(item => {
+            item.trucCC = rotatedPerson;
+          });
+          updatedFutureWeeks++;
+          lastFutureMon = monYMD;
+        });
+        const nextOffset = Math.round((parseYMD(lastFutureMon).getTime() - curMonMs) / (7 * 86400000)) + 1;
+        db.config.nguoiTrucTiepTheo = vong[(startIdx + nextOffset) % vong.length];
+      } else if (weekEntries.length === 0) {
         db.config.nguoiTrucTiepTheo = newPerson;
       }
 
+      if (newPerson === oldPerson && updatedFutureWeeks === 0) {
+        closeModal();
+        showToast('Người trực cấp cứu không thay đổi.', 'info');
+        return;
+      }
+
+      const rotNote = startIdx >= 0 && vong.length > 0
+        ? ` · Tự động xoay vòng lại ${updatedFutureWeeks} tuần tiếp theo (mốc kế tiếp: ${db.config.nguoiTrucTiepTheo})`
+        : ` · ${newPerson} chưa nằm trong vòng xoay CC nên chỉ đổi riêng tuần này`;
       const note = reasonInput || 'Quản lý đổi trực tiếp trên lịch tuần';
-      addLog('DoiTrucCC', `Đổi trực cấp cứu tuần (${rangeText}): ${oldPerson} → ${newPerson}. Lý do: ${note}`);
+      addLog('DoiTrucCC', `Đổi trực cấp cứu tuần (${rangeText}): ${oldPerson} → ${newPerson}${rotNote}. Lý do: ${note}`);
       saveDB();
       closeModal();
       renderAll();
-      showToast(`Đã đổi trực cấp cứu tuần (${rangeText}) sang ${newPerson}!`);
+      showToast(
+        startIdx >= 0 && vong.length > 0
+          ? `Đã đổi tuần (${rangeText}) sang ${newPerson} & xoay vòng lại ${updatedFutureWeeks} tuần sau!`
+          : `Đã đổi trực cấp cứu tuần (${rangeText}) sang ${newPerson}!`
+      );
     }
 
     function handleShiftClick(shiftId) {
@@ -2352,7 +2550,7 @@
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Ngày mốc (tự xác định trọn Tuần / Tháng / Năm chứa ngày này)</label>
-            <input id="autoStartDate" type="date" value="${currentWeekStart}" onchange="updateAutoRangePreview()" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+            ${renderVNDateField('autoStartDate', currentWeekStart, 'px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm')}
           </div>
           <div id="autoRangePreview" class="p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold"></div>
           <div>
@@ -2436,7 +2634,7 @@
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Ngày mốc</label>
-            <input id="hcAssignDate" type="date" value="${currentWeekStart}" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+            ${renderVNDateField('hcAssignDate', currentWeekStart, 'px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm')}
           </div>
           <div class="flex justify-end gap-2 pt-2">
             <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Hủy</button>
@@ -2574,6 +2772,13 @@
     .debt-item { display: flex; justify-content: space-between; padding: 3px 6px; border-bottom: 1px solid #cbd5e1; }
     .paper-footer { margin-top: 6px; padding: 6px 8px; border: 1.5px solid #000; background: #f8fafc; font-size: 11.5px; }
     .paper-footer span { display: inline-block; margin: 2px 4px 0 0; }
+    .truc-cc-line { font-size: 15px; font-weight: 700; color: #0f172a; }
+    .truc-cc-name { font-size: 17px; font-weight: 800; color: #b91c1c; }
+    .week-summary-wrap { margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbd5e1; }
+    .week-summary-title { font-size: 10.5px; font-weight: 700; color: #334155; margin-bottom: 3px; }
+    .week-summary-line { font-size: 11px; font-weight: 600; line-height: 1.45; }
+    .week-summary-ok { color: #065f46; }
+    .week-summary-warn { color: #92400e; }
     /* Dashboard print utilities */
     .bg-white { background: #fff; }
     .bg-blue-50 { background: #eff6ff; }
@@ -2895,17 +3100,17 @@
 
           <div class="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
             <div class="text-xs font-bold text-blue-900">CA 1 (Ca cần đổi / nhường)</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input id="swDate1" type="date" value="${date1}" onchange="populateSwapShiftSelect('swShift1', this.value, '', '${escapeHtml(admin ? '' : myName)}'); updateSwapModalPreview();" class="w-full px-3 py-2 border border-blue-200 rounded-xl bg-white text-xs sm:text-sm" />
-              <select id="swShift1" onchange="updateSwapModalPreview()" class="w-full px-3 py-2 border border-blue-200 rounded-xl bg-white text-xs sm:text-sm font-semibold"></select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+              ${renderVNDateField('swDate1', date1, 'px-3 py-2 border border-blue-200 rounded-xl bg-white text-xs sm:text-sm')}
+              <select id="swShift1" onchange="updateSwapModalPreview()" class="w-full min-w-0 px-3 py-2 border border-blue-200 rounded-xl bg-white text-xs sm:text-sm font-semibold"></select>
             </div>
           </div>
 
           <div id="swBox2" class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
             <div class="text-xs font-bold text-amber-900">CA 2 (Ca đổi lấy)</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input id="swDate2" type="date" value="${date2}" onchange="populateSwapShiftSelect('swShift2', this.value); updateSwapModalPreview();" class="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white text-xs sm:text-sm" />
-              <select id="swShift2" onchange="updateSwapModalPreview()" class="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white text-xs sm:text-sm font-semibold"></select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+              ${renderVNDateField('swDate2', date2, 'px-3 py-2 border border-amber-200 rounded-xl bg-white text-xs sm:text-sm')}
+              <select id="swShift2" onchange="updateSwapModalPreview()" class="w-full min-w-0 px-3 py-2 border border-amber-200 rounded-xl bg-white text-xs sm:text-sm font-semibold"></select>
             </div>
           </div>
 
@@ -3114,7 +3319,7 @@
 
       openModal(`
         <h3 class="text-lg font-extrabold text-slate-900 mb-1">⏱️ Đề xuất cộng / trừ giờ - ngày nợ</h3>
-        <p class="text-xs text-slate-500 mb-4">Quy đổi tự động: <strong>${rate} giờ lẻ = 1 ngày nợ (N)</strong>. Nếu trừ hết nợ cá nhân sẽ tự động chuyển xuống mục <strong>KHOA NỢ</strong>.</p>
+        <p class="text-xs text-slate-500 mb-4">Quy đổi tự động: <strong>${rate} giờ lẻ = 1 ngày nợ (N)</strong> · <strong>60 phút = 1 giờ</strong>. Nếu trừ hết nợ cá nhân sẽ tự động chuyển xuống mục <strong>KHOA NỢ</strong>.</p>
 
         <div class="space-y-3 text-sm">
           <div>
@@ -3132,18 +3337,25 @@
             </select>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
-            <div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="min-w-0">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Số nguyên ngày (N)</label>
-              <input id="dpDays" type="number" min="0" step="1" value="0" oninput="updateDebtProposalPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+              <input id="dpDays" type="number" min="0" step="1" value="0" oninput="updateDebtProposalPreview()" class="w-full px-2.5 py-2 border border-slate-300 rounded-xl font-bold" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Số giờ lẻ (h)</label>
-              <input id="dpHours" type="number" min="0" step="0.25" value="0" oninput="updateDebtProposalPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+              <input id="dpHours" type="number" min="0" step="any" value="0" oninput="updateDebtProposalPreview()" class="w-full px-2.5 py-2 border border-slate-300 rounded-xl font-bold" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Số phút lẻ (p)</label>
+              <input id="dpMinutes" type="number" min="0" step="1" value="0" oninput="updateDebtProposalPreview()" class="w-full px-2.5 py-2 border border-slate-300 rounded-xl font-bold" />
             </div>
           </div>
 
           <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="quickFillDebtHours(0, 0, false, 15)" class="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold">+15p</button>
+            <button type="button" onclick="quickFillDebtHours(0, 0, false, 30)" class="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold">+30p</button>
+            <button type="button" onclick="quickFillDebtHours(0, 0, false, 45)" class="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold">+45p</button>
             <button type="button" onclick="quickFillDebtHours(5, 0)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold">+5h</button>
             <button type="button" onclick="quickFillDebtHours(8, 0)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold">+8h</button>
             <button type="button" onclick="quickFillDebtHours(9, 0)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold">+9h</button>
@@ -3154,14 +3366,14 @@
 
           <div id="dpPreviewBox"></div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+            <div class="min-w-0">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Ngày liên quan (tùy chọn)</label>
-              <input id="dpDate" type="date" value="${defaultDate || ''}" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs sm:text-sm" />
+              ${renderVNDateField('dpDate', defaultDate || '', 'px-3 py-2 border border-slate-300 rounded-xl bg-white text-xs sm:text-sm')}
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Ca liên quan (tùy chọn)</label>
-              <select id="dpShift" class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-xs sm:text-sm">${shiftOpts}</select>
+              <select id="dpShift" class="w-full min-w-0 px-3 py-2 border border-slate-300 rounded-xl bg-white text-xs sm:text-sm">${shiftOpts}</select>
             </div>
           </div>
 
@@ -3187,16 +3399,25 @@
       updateDebtProposalPreview();
     }
 
-    function quickFillDebtHours(addH, addD, reset = false) {
+    function quickFillDebtHours(addH, addD, reset = false, addM = 0) {
       const hEl = document.getElementById('dpHours');
       const dEl = document.getElementById('dpDays');
+      const mEl = document.getElementById('dpMinutes');
       if (!hEl || !dEl) return;
       if (reset) {
         hEl.value = 0;
         dEl.value = 0;
+        if (mEl) mEl.value = 0;
       } else {
-        hEl.value = Math.max(0, (parseFloat(hEl.value) || 0) + addH);
+        let nextH = Math.max(0, (parseFloat(hEl.value) || 0) + addH);
+        let nextM = Math.max(0, (parseInt(mEl ? mEl.value : '0', 10) || 0) + addM);
+        if (nextM >= 60) {
+          nextH += Math.floor(nextM / 60);
+          nextM = nextM % 60;
+        }
+        hEl.value = nextH;
         dEl.value = Math.max(0, (parseInt(dEl.value, 10) || 0) + addD);
+        if (mEl) mEl.value = nextM;
       }
       updateDebtProposalPreview();
     }
@@ -3208,10 +3429,12 @@
       const dir = document.getElementById('dpDirection')?.value || 'TRU';
       const soNgay = Math.max(0, parseInt(document.getElementById('dpDays')?.value, 10) || 0);
       const soGio = Math.max(0, parseFloat(document.getElementById('dpHours')?.value) || 0);
+      const soPhut = Math.max(0, parseInt(document.getElementById('dpMinutes')?.value, 10) || 0);
+      const totalGio = soGio + soPhut / 60;
       const curRec = (db.congNo || []).find(c => c.tenNV === tenNV);
       const beforeText = formatDebtSummary(curRec);
       const sign = dir === 'TRU' ? -1 : 1;
-      const next = computeNewDebtState(curRec, sign * soGio, sign * soNgay);
+      const next = computeNewDebtState(curRec, sign * totalGio, sign * soNgay);
 
       let noteHtml = '';
       if (next.movedToKhoaNo) {
@@ -3223,7 +3446,7 @@
       box.innerHTML = `
         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
           <div>Hiện tại của <strong>${escapeHtml(tenNV)}</strong>: <strong class="text-slate-800">${escapeHtml(beforeText)}</strong></div>
-          <div>Dự kiến sau duyệt (${dir === 'TRU' ? '-' : '+'}${soNgay}N ${hoursToStr(soGio)}): <strong class="${next.loaiNo === 'KhoaNo' ? 'text-indigo-700' : 'text-red-700'}">${escapeHtml(next.afterText)}</strong></div>
+          <div>Dự kiến sau duyệt (${dir === 'TRU' ? '-' : '+'}${soNgay}N ${hoursToStr(totalGio)}): <strong class="${next.loaiNo === 'KhoaNo' ? 'text-indigo-700' : 'text-red-700'}">${escapeHtml(next.afterText)}</strong></div>
           ${noteHtml}
         </div>
       `;
@@ -3236,13 +3459,15 @@
       const huongDieuChinh = document.getElementById('dpDirection')?.value || 'TRU';
       const soNgay = Math.max(0, parseInt(document.getElementById('dpDays')?.value, 10) || 0);
       const soGio = Math.max(0, parseFloat(document.getElementById('dpHours')?.value) || 0);
+      const soPhut = Math.max(0, parseInt(document.getElementById('dpMinutes')?.value, 10) || 0);
+      const totalGio = Math.round((soGio + soPhut / 60) * 10000) / 10000;
       const ngayLienQuan = document.getElementById('dpDate')?.value || '';
       const maCaLienQuan = document.getElementById('dpShift')?.value || '';
       const lyDo = (document.getElementById('dpReason')?.value || '').trim();
       const approveNow = Boolean(admin && document.getElementById('dpApproveNow')?.checked);
 
-      if (soNgay === 0 && soGio === 0) {
-        showToast('Vui lòng nhập số ngày hoặc số giờ cần cộng/trừ!', 'error');
+      if (soNgay === 0 && soGio === 0 && soPhut === 0) {
+        showToast('Vui lòng nhập số ngày, số giờ hoặc số phút cần cộng/trừ!', 'error');
         return;
       }
       if (!lyDo) {
@@ -3259,7 +3484,9 @@
         doiTuongNo,
         huongDieuChinh,
         soNgay,
-        soGio,
+        soGio: totalGio,
+        soGioNhap: soGio,
+        soPhut,
         ngayLienQuan,
         maCaLienQuan,
         lyDo,
@@ -3272,7 +3499,7 @@
       };
 
       db.deXuat.unshift(proposal);
-      const deltaTxt = `${huongDieuChinh === 'TRU' ? '-' : '+'}${soNgay}N ${hoursToStr(soGio)}`;
+      const deltaTxt = `${huongDieuChinh === 'TRU' ? '-' : '+'}${soNgay}N ${hoursToStr(totalGio)}`;
       addLog('DeXuatCongNo', `${proposal.maPhieu}: ${myName} đề xuất ${deltaTxt} cho ${doiTuongNo}. Lý do: ${lyDo}`);
 
       if (admin && approveNow) {
@@ -3297,7 +3524,10 @@
 
       if (p.loai === 'CONG_NO') {
         const sign = p.huongDieuChinh === 'TRU' ? -1 : 1;
-        const deltaH = sign * (Number(p.soGio) || 0);
+        const combinedHours = (p.soPhut !== undefined && p.soGioNhap !== undefined)
+          ? (Number(p.soGioNhap) || 0) + (Number(p.soPhut) || 0) / 60
+          : (Number(p.soGio) || 0);
+        const deltaH = sign * combinedHours;
         const deltaD = sign * (Number(p.soNgay) || 0);
         const note = `${p.maPhieu} (${p.nguoiDeXuat}): ${p.lyDo}`;
         const res = applyDebtDelta(p.doiTuongNo, deltaH, deltaD, note, currentUser.ten);
@@ -5443,7 +5673,7 @@
           </div>
           <div>
             <label class="block text-[11px] font-bold text-indigo-900 mb-1">Chọn ngày muốn trích lục lịch</label>
-            <input type="date" value="${selDate}" onchange="changeArchiveDate(this.value)" class="w-full px-2.5 py-2 rounded-lg border border-indigo-200 bg-white text-xs font-semibold" />
+            ${renderVNDateField('archiveSelectedDate', selDate, 'px-2.5 py-2 rounded-lg border border-indigo-200 bg-white text-xs font-semibold')}
           </div>
         </div>
 
